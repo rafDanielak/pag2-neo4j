@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, initial-scale=1.0" />
+  <title>Nawigacja Graph Viewer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    html, body { height: 100vh; margin: 0; }
+    body { font-family: system-ui, sans-serif; }
+    header { padding: 10px 14px; background: #1f2937; color: white; }
+  main { display: grid; grid-template-columns: 360px 1fr; height: 100vh; box-sizing: border-box; }
+    .panel { border-right: 1px solid #ddd; display: flex; flex-direction: column; }
+    .row {display: flex;align-items: stretch;gap: 10px;cursor: pointer;padding: 7px;}
+    /* .row:has(button) { margin-top: auto; } */
+    label { display: block; font-size: 18px; color: #374151; margin-bottom: 4px; }
+    label.small {font-size: 14px; margin-bottom: 8px; } */
+    #controls label.small { display: inline-block; margin-right: 12px; margin-bottom: 0; }
+    button { width: 100%; padding: 8px; font-size: 14px; }
+    .mainMap {position: relative;}
+  .small { font-size:11px; }
+  .node-item { cursor:pointer; padding:2px 4px; border-radius:3px; }
+  .node-item:hover { background:#eef; }
+  .message-box {position: absolute;top: 80%;left: 50%;transform: translate(-80%, -50%);background: #a04c4c;color: white;padding: 16px 24px;border-radius: 8px;font-family: sans-serif;font-size: 14px;opacity: 0;pointer-events: none;transition: opacity 0.1s ease;z-index: 9999;}
+  .message-box.show {opacity: 1;}
+  .sel-start { background:#16a34a !important; color:#fff; }
+  .sel-end { background:#dc2626 !important; color:#fff; }
+  #controls { display:flex; gap:6px; flex-wrap:wrap; }
+    #map { height: 100%; }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="panel">
+      <header>
+        <h1>Nawigacja - Graph Web UI</h1>
+      </header>
+      <div class="row"> 
+      </div>
+      <div class="row">
+        <div id="controls">
+          <!-- <button id="btnList">Załaduj listę węzłów</button> -->
+          <!-- <label class="small"><input type="checkbox" id="toggleLabels"> Etykiety</label> -->
+          <label class="small">Wybierz start</label><input type="radio" name="mode" value="start" checked> 
+          <label class="small"> Wybierz koniec</label><input type="radio" name="mode" value="end">
+        </div>
+      </div>
+      <div class="row" style="padding: 10vh 10px 10px 15px;">
+        <label>Algorytm</label>
+      </div>
+      <div class="row">
+         Użyj Dijkstra (zamiast A*)
+        <label class="small"><input type="checkbox" id="useDijkstra"></label>
+      </div>
+      <div class="row">
+         Najkrótsza trasa
+        <label class="small"><input type="radio" name="criteria" value="shortest" checked></label>
+      </div>
+      <div class="row">
+        Najszybsza trasa
+        <label class="small"><input type="radio" name="criteria" value="fastest"> </label>
+      </div>
+      
+      <div class="row">
+      
+      </div>
+      <div class="row">
+        <button id="btnPath">Oblicz trasę</button>
+      </div>
+      <div class="row">
+        <!-- <pre id="log"></pre> -->
+      </div>
+    </section>
+    <section class="mainMap">
+      <div id="messageBox" class="message-box"></div>
+      <div id="map"></div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- <script src="proj4.js"></script>
+  <script src="proj4leaflet.js"></script> -->
+  <script>
+  const map = L.map('map', { 
+     minZoom: 2, maxZoom: 28, zoomSnap: 0.5 });
+  const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  const layer = L.layerGroup().addTo(map);
+  const pathLayer = L.layerGroup().addTo(map);
+  let selectedStart = null;
+  let selectedEnd = null;
+  let startMarker = null;
+  let endMarker = null;
+
+    async function computePath() {
+      if (!selectedStart || !selectedEnd) {
+        console.log('required points not chosen')
+        showMessage('Nie wybrano punktów!')
+        return
+      }
+
+      s = selectedStart.id
+      e = selectedEnd.id
+
+      const criteria = document.querySelector('input[name="criteria"]:checked').value;
+      const useDijkstra = document.getElementById('useDijkstra').checked;
+      console.log(criteria,useDijkstra)
+      const res = await fetch('/api/path', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          start_id: s, 
+          end_id: e, 
+          criteria: criteria,
+          use_dijkstra: useDijkstra
+        })
+      });
+      const data = await res.json();
+
+      if (data.ok)
+        drawPathFeature(data.feature);
+
+      
+    }
+
+    function drawPathFeature(f) {
+      pathLayer.clearLayers();
+      if (f.geometry.type === 'LineString') {
+        const pl = L.polyline(f.geometry.coordinates, { color: '#ff4136', weight: 3 }).addTo(pathLayer);
+        try {
+          const b = pl.getBounds();
+          if (b && b.isValid()) map.fitBounds(b.pad(0.1));
+        } catch {}
+      }
+    }
+
+    function updateSelectionMarkers() {
+      if (startMarker) startMarker.remove();
+      if (endMarker) endMarker.remove();
+      if (selectedStart) {
+        startMarker = L.circleMarker([selectedStart.lat, selectedStart.lon], {radius:5,color:'#16a34a'}).addTo(layer).bindTooltip('START', {permanent:true, direction:'top'});
+      }
+      if (selectedEnd) {
+        endMarker = L.circleMarker([selectedEnd.lat, selectedEnd.lon], {radius:5,color:'#dc2626'}).addTo(layer).bindTooltip('KONIEC', {permanent:true, direction:'top'});
+      }
+    }
+
+    map.on('click', async (e) => {
+      const mode = document.querySelector('input[name="mode"]:checked').value;
+      const lon = e.latlng.lng;
+      const lat = e.latlng.lat;
+      let best = null, bestDist = Infinity;
+
+      const response = await fetch('/api/selectNode', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                click_lat: lat,
+                click_lon: lon 
+              })
+        });
+
+      const CloseNodes = await response.json();
+      console.log(CloseNodes)
+
+      for (const n of CloseNodes) {
+        const dx = n.lon - lon; const dy = n.lat - lat;
+        const d = dx*dx + dy*dy;
+        if (d < bestDist) { bestDist = d; best = n; }
+      }
+      if (best) {
+        if (mode === 'start') {
+          selectedStart = {
+            'id': best.id,
+            'lat': best.lat,
+            'lon': best.lon
+          };
+          console.log(selectedStart)
+        } else {
+          selectedEnd = {
+            'id': best.id,
+            'lat': best.lat,
+            'lon': best.lon
+          };
+          console.log(selectedEnd)
+        }
+        updateSelectionMarkers();
+      }
+    });
+
+   
+    document.getElementById('btnPath').addEventListener('click', computePath);
+
+    function showMessage(msg) {
+      const box = document.getElementById("messageBox");
+      box.innerText = msg;
+      box.classList.add("show");
+
+      setTimeout(() => {
+        box.classList.remove("show");
+      }, 2500);
+    }
+
+    // initial widok
+    map.setView([52.0, 19.0], 6);
+  </script>
+</body>
+</html>
